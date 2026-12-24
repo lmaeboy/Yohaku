@@ -32,8 +32,8 @@ Yomu is an open-source client application built for educational and personal rea
 ### Build Steps
 ```bash
 # Clone the repository
-git clone https://github.com/lmaeboy/Yomu.git
-cd Yomu
+git clone https://github.com/lmaeboy/Yohaku.git
+cd Yohaku
 ./gradlew assembleDebug
 ```
-The compiled APK will be generated at `app/build/outputs/apk/debug/yomu.apk`.
+The compiled APK will be generated at `app/build/outputs/apk/debug/yohaku.apk`.
