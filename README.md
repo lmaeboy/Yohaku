@@ -1,4 +1,4 @@
-# 📖 Yomu (夜読) 
+# 📖 Yohaku
 
 Manga reader inspired by **Comixology Guided View**. Features a local library and browsing feature with (Buzzword) ✨***AI***✨ Image recognition to animate a similar experience as Guided view, on the fly, for any manga.
 
