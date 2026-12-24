@@ -11,9 +11,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.SingletonImageLoader
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.size.Size
 import com.example.yomu.data.database.ChapterEntity
 import com.example.yomu.data.database.YomuDatabase
-import com.example.yomu.data.source.WeebcentralSource
+import com.example.yomu.data.download.ChapterDownloadManager
+import com.example.yomu.data.source.SourceManager
 import com.example.yomu.domain.Chapter
 import com.example.yomu.ui.reader.ReaderScreen
 import com.example.yomu.ui.reader.ReaderViewModel
@@ -25,12 +32,16 @@ import kotlinx.coroutines.withContext
 fun ViewerScreen(
     mangaUrl: String,
     chapterUrl: String,
+    downloadedOnly: Boolean,
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val database = remember { YomuDatabase.getDatabase(context) }
-    val source = remember { WeebcentralSource() }
+    val sourceManager = remember { SourceManager(context) }
+    val source = remember(mangaUrl) { sourceManager.getSourceForUrl(mangaUrl) }
+    val downloadManager = remember { ChapterDownloadManager(context) }
+    val downloadVersion by downloadManager.changes.collectAsState()
     val readerViewModel: ReaderViewModel = viewModel()
 
     var chapters by remember { mutableStateOf<List<ChapterEntity>>(emptyList()) }
@@ -44,18 +55,23 @@ fun ViewerScreen(
     var isLoadingPages by remember { mutableStateOf(true) }
     var startAtLastPanel by remember { mutableStateOf(false) }
 
-    LaunchedEffect(mangaUrl) {
+    LaunchedEffect(mangaUrl, downloadedOnly, downloadVersion) {
+        com.example.yomu.data.sync.NotificationStateStore(context).markMangaViewed(mangaUrl)
         readerViewModel.initialize(mangaUrl)
         
         // Fetch chapters from DB. Note: we order by chapterNumber DESC in DB
         database.chapterDao().getChapters(mangaUrl).collect { dbChapters ->
             // Re-sort ASC for reading
-            chapters = dbChapters.sortedBy { it.chapterNumber }
+            chapters = if (downloadedOnly) {
+                dbChapters
+                    .filter { downloadManager.isDownloaded(it.mangaUrl, it.url) }
+                    .sortedBy { it.chapterNumber }
+            } else {
+                dbChapters.sortedBy { it.chapterNumber }
+            }
             if (currentChapterIndex == -1 && chapters.isNotEmpty()) {
                 val idx = chapters.indexOfFirst { it.url == chapterUrl }
-                if (idx != -1) {
-                    currentChapterIndex = idx
-                }
+                currentChapterIndex = if (idx != -1) idx else 0
             }
         }
     }
@@ -65,12 +81,17 @@ fun ViewerScreen(
             val chapter = chapters[currentChapterIndex]
             isLoadingPages = true
             showTransition = false
-            val fetchedPages = withContext(Dispatchers.IO) {
-                source.getPageList(Chapter(
-                    url = chapter.url,
-                    name = chapter.name,
-                    mangaUrl = chapter.mangaUrl
-                ))
+            val downloadedPages = downloadManager.getDownloadedPages(chapter.mangaUrl, chapter.url)
+            val fetchedPages = if (downloadedPages.isNotEmpty()) {
+                downloadedPages
+            } else {
+                source.getPageList(
+                    Chapter(
+                        url = chapter.url,
+                        name = chapter.name,
+                        mangaUrl = chapter.mangaUrl
+                    )
+                )
             }
             pages = fetchedPages
             
@@ -87,7 +108,8 @@ fun ViewerScreen(
             
             // Update totalPages in DB
             withContext(Dispatchers.IO) {
-                database.chapterDao().updateChapter(chapter.copy(totalPages = fetchedPages.size))
+                val latestChapter = database.chapterDao().getChapter(chapter.url) ?: chapter
+                database.chapterDao().updateChapter(latestChapter.copy(totalPages = fetchedPages.size))
             }
         }
     }
@@ -96,8 +118,33 @@ fun ViewerScreen(
         if (pages.isNotEmpty() && currentChapterPageIndex in pages.indices) {
             val page = pages[currentChapterPageIndex]
             if (page.imageUrl != null) {
-                readerViewModel.loadPageAndDetect(context, page.imageUrl!!, startAtLastPanel)
+                readerViewModel.loadPageAndDetect(
+                    context = context,
+                    imageUrl = page.imageUrl!!,
+                    startAtLastPanel = startAtLastPanel,
+                    fallbackImageUrl = page.fallbackImageUrl
+                )
                 startAtLastPanel = false // Reset
+            }
+
+            pages.getOrNull(currentChapterPageIndex + 1)?.imageUrl?.let { nextUrl ->
+                val isMangaDexUrl = nextUrl.contains("mangadex.org") || nextUrl.contains("mangadex.network")
+                val prefetchHeadersBuilder = NetworkHeaders.Builder()
+                    .set(
+                        "User-Agent",
+                        if (isMangaDexUrl) "Yohaku/1.2 (Android)"
+                        else "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                    )
+                if (isMangaDexUrl) {
+                    prefetchHeadersBuilder.set("Referer", "https://mangadex.org/")
+                }
+                val prefetchRequest = ImageRequest.Builder(context)
+                    .data(nextUrl)
+                    .httpHeaders(prefetchHeadersBuilder.build())
+                    .allowHardware(false)
+                    .size(Size(2048, 4096))
+                    .build()
+                SingletonImageLoader.get(context).enqueue(prefetchRequest)
             }
             
             // Update progress in DB
@@ -105,10 +152,13 @@ fun ViewerScreen(
                 val chapter = chapters[currentChapterIndex]
                 coroutineScope.launch(Dispatchers.IO) {
                     val isRead = (currentChapterPageIndex == pages.size - 1)
+                    val latestChapter = database.chapterDao().getChapter(chapter.url) ?: chapter
                     database.chapterDao().updateChapter(
-                        chapter.copy(
+                        latestChapter.copy(
+                            totalPages = pages.size,
                             lastReadPage = currentChapterPageIndex,
-                            isRead = chapter.isRead || isRead // Don't un-read if already read
+                            lastReadAt = System.currentTimeMillis(),
+                            isRead = latestChapter.isRead || isRead // Don't un-read if already read
                         )
                     )
                 }
@@ -140,6 +190,39 @@ fun ViewerScreen(
                     Text(text = transitionMessage, color = Color.White, style = MaterialTheme.typography.headlineMedium)
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(text = "Tap to continue", color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        } else if (pages.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Text(
+                        text = "No pages available for this chapter",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = onBackClick) {
+                            Text("Go back")
+                        }
+                        if (currentChapterIndex in 0 until chapters.lastIndex) {
+                            Button(onClick = {
+                                startAtLastPanel = false
+                                currentChapterPageIndex = 0
+                                currentChapterIndex += 1
+                            }) {
+                                Text("Next chapter")
+                            }
+                        }
+                    }
                 }
             }
         } else {

@@ -1,137 +1,143 @@
 package com.example.yomu
 
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Bookmarks as FilledBookmarks
+import androidx.compose.material.icons.filled.Explore as FilledExplore
+import androidx.compose.material.icons.filled.Home as FilledHome
+import androidx.compose.material.icons.filled.Tune as FilledTune
+import androidx.compose.material.icons.outlined.Bookmarks as OutlinedBookmarks
+import androidx.compose.material.icons.outlined.Explore as OutlinedExplore
+import androidx.compose.material.icons.outlined.Home as OutlinedHome
+import androidx.compose.material.icons.outlined.Tune as OutlinedTune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.example.yomu.data.ThemePreferences
-import com.example.yomu.theme.isAppInDarkTheme
+import com.example.yomu.data.network.NetworkMonitor
 import com.example.yomu.ui.browse.BrowseScreen
 import com.example.yomu.ui.detail.DetailScreen
+import com.example.yomu.ui.home.HomeScreen
 import com.example.yomu.ui.library.LibraryScreen
 import com.example.yomu.ui.settings.SettingsScreen
 import com.example.yomu.ui.viewer.ViewerScreen
-import coil3.asDrawable
-
-@Composable
-fun AnimatedGifIcon(
-    iconRes: Int,
-    contentDescription: String,
-    trigger: Int,
-    isDarkTheme: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val painter = coil3.compose.rememberAsyncImagePainter(
-        model = coil3.request.ImageRequest.Builder(context)
-            .data(iconRes)
-            .memoryCacheKey("$iconRes-$trigger")
-            .build()
-    )
-
-    androidx.compose.runtime.LaunchedEffect(painter.state, trigger) {
-        val state = painter.state
-        if (state is coil3.compose.AsyncImagePainter.State.Success) {
-            val drawable = state.result.image.asDrawable(context.resources)
-            if (android.os.Build.VERSION.SDK_INT >= 28) {
-                if (drawable is android.graphics.drawable.AnimatedImageDrawable) {
-                    drawable.repeatCount = 0
-                }
-            }
-
-            val animatable = drawable as? android.graphics.drawable.Animatable
-            if (animatable != null) {
-                if (trigger > 0) {
-                    animatable.start()
-                } else {
-                    animatable.stop()
-                }
-            }
-        }
-    }
-
-    val colorMatrix = if (isDarkTheme) {
-        ColorMatrix(floatArrayOf(
-            -1f,  0f,  0f, 0f, 255f,
-             0f, -1f,  0f, 0f, 255f,
-             0f,  0f, -1f, 0f, 255f,
-             0f,  0f,  0f, 1f,   0f
-        ))
-    } else {
-        ColorMatrix().apply { setToSaturation(0f) }
-    }
-
-    androidx.compose.foundation.Image(
-        painter = painter,
-        contentDescription = contentDescription,
-        modifier = modifier.size(24.dp),
-        colorFilter = ColorFilter.colorMatrix(colorMatrix)
-    )
-}
+import kotlinx.coroutines.launch
 
 @Composable
 fun MainNavigation(themePreferences: ThemePreferences) {
-    val backStack = rememberNavBackStack(Library)
+    val context = LocalContext.current
+    val initialOnline = remember(context) { NetworkMonitor.isOnline(context) }
+    val backStack = rememberNavBackStack(Home)
     var selectedTab by remember { mutableStateOf(0) }
-    var libraryTrigger by remember { mutableStateOf(1) }
-    var browseTrigger by remember { mutableStateOf(0) }
+    var isOnline by remember { mutableStateOf(initialOnline) }
+    var downloadedOnly by rememberSaveable { mutableStateOf(!initialOnline) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
-    val currentTheme by themePreferences.currentTheme.collectAsState()
-    val isDarkTheme = isAppInDarkTheme(currentTheme)
+    LaunchedEffect(context) {
+        NetworkMonitor.observe(context).collect { online ->
+            if (!online) downloadedOnly = true
+            isOnline = online
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             val currentRoute = backStack.lastOrNull()
-            if (currentRoute is Library || currentRoute is Browse || currentRoute is Settings) {
+            if (currentRoute is Home || currentRoute is Library || currentRoute is Browse || currentRoute is Settings) {
                 NavigationBar {
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = {
                             selectedTab = 0
-                            libraryTrigger++
                             backStack.clear()
-                            backStack.add(Library)
+                            backStack.add(Home)
                         },
-                        icon = { AnimatedGifIcon(R.drawable.books, "Library", libraryTrigger, isDarkTheme) },
-                        label = { Text("Library") }
+                        icon = {
+                            Icon(
+                                if (selectedTab == 0) Icons.Filled.FilledHome else Icons.Outlined.OutlinedHome,
+                                contentDescription = "Home"
+                            )
+                        },
+                        label = { Text("Home") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = {
                             selectedTab = 1
-                            browseTrigger++
                             backStack.clear()
-                            backStack.add(Browse)
+                            backStack.add(Library)
                         },
-                        icon = { AnimatedGifIcon(R.drawable.compass, "Browse", browseTrigger, isDarkTheme) },
-                        label = { Text("Browse") }
+                        icon = {
+                            Icon(
+                                if (selectedTab == 1) Icons.Filled.FilledBookmarks else Icons.Outlined.OutlinedBookmarks,
+                                contentDescription = "Library"
+                            )
+                        },
+                        label = { Text("Library") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = {
-                            selectedTab = 2
+                            val onlineNow = NetworkMonitor.isOnline(context)
+                            isOnline = onlineNow
+                            if (onlineNow) {
+                                selectedTab = 2
+                                backStack.clear()
+                                backStack.add(Browse)
+                            } else {
+                                downloadedOnly = true
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar("No internet connection. Tap Browse to retry.")
+                                }
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                if (selectedTab == 2) Icons.Filled.FilledExplore else Icons.Outlined.OutlinedExplore,
+                                contentDescription = "Browse",
+                                modifier = Modifier.alpha(if (isOnline) 1f else 0.35f)
+                            )
+                        },
+                        label = {
+                            Text(
+                                "Browse",
+                                modifier = Modifier.alpha(if (isOnline) 1f else 0.35f)
+                            )
+                        }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
+                        onClick = {
+                            selectedTab = 3
                             backStack.clear()
                             backStack.add(Settings)
                         },
-                        icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                        icon = {
+                            Icon(
+                                if (selectedTab == 3) Icons.Filled.FilledTune else Icons.Outlined.OutlinedTune,
+                                contentDescription = "Settings"
+                            )
+                        },
                         label = { Text("Settings") }
                     )
                 }
@@ -143,10 +149,18 @@ fun MainNavigation(themePreferences: ThemePreferences) {
             onBack = { backStack.removeLastOrNull() },
             modifier = Modifier.padding(innerPadding),
             entryProvider = entryProvider {
+                entry<Home> {
+                    HomeScreen(
+                        downloadedOnly = downloadedOnly,
+                        onMangaClick = { url -> backStack.add(Detail(url)) },
+                        onContinueClick = { mangaUrl, chapterUrl -> backStack.add(Viewer(mangaUrl, chapterUrl)) }
+                    )
+                }
                 entry<Library> {
                     LibraryScreen(
-                        onMangaClick = { url -> backStack.add(Detail(url)) },
-                        onTestClick = { backStack.add(Viewer("dummyUrl", "https://weebcentral.com/chapters/01J76YX1W6E24H3QKDE1T1566H")) }
+                        downloadedOnly = downloadedOnly,
+                        onDownloadedOnlyChange = { downloadedOnly = it },
+                        onMangaClick = { url -> backStack.add(Detail(url)) }
                     )
                 }
                 entry<Browse> {
@@ -160,14 +174,18 @@ fun MainNavigation(themePreferences: ThemePreferences) {
                 entry<Detail> {
                     DetailScreen(
                         mangaUrl = it.mangaUrl,
+                        downloadedOnly = downloadedOnly,
+                        isOnline = isOnline,
                         onBackClick = { backStack.removeLast() },
-                        onChapterClick = { chapterUrl -> backStack.add(Viewer(it.mangaUrl, chapterUrl)) }
+                        onChapterClick = { chapterUrl -> backStack.add(Viewer(it.mangaUrl, chapterUrl)) },
+                        onMangaClick = { manga -> backStack.add(Detail(manga.url)) }
                     )
                 }
                 entry<Viewer> {
                     ViewerScreen(
                         mangaUrl = it.mangaUrl,
                         chapterUrl = it.chapterUrl,
+                        downloadedOnly = downloadedOnly,
                         onBackClick = { backStack.removeLast() }
                     )
                 }

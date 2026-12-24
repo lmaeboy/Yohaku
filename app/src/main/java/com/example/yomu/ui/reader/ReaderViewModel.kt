@@ -9,24 +9,43 @@ import androidx.lifecycle.viewModelScope
 import coil3.asDrawable
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.size.Size
 import coil3.SingletonImageLoader
 import com.example.yomu.domain.ai.AIPanelDetector
 import com.example.yomu.domain.ai.AITextDetector
+import com.example.yomu.domain.ai.GuidedReadingPlanner
 import com.example.yomu.domain.model.PanelCoordinate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class ReaderViewModel(application: Application) : AndroidViewModel(application) {
     
     private val prefs = application.getSharedPreferences("ai_settings", Context.MODE_PRIVATE)
     private val panelDetector = AIPanelDetector(application)
     private val textDetector = AITextDetector()
+
+    init {
+        if (!prefs.getBoolean("text_helper_disabled_by_default_v2", false)) {
+            val editor = prefs.edit()
+            prefs.all.keys
+                .filter { it.startsWith("enableTextAI_") }
+                .forEach { key -> editor.putBoolean(key, false) }
+            editor.putBoolean("text_helper_disabled_by_default_v2", true).apply()
+        }
+    }
     
     private val _panels = MutableStateFlow<List<PanelCoordinate>>(emptyList())
     val panels: StateFlow<List<PanelCoordinate>> = _panels
@@ -42,6 +61,9 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     
     private val _isProcessing = MutableStateFlow(false)
     val isProcessing: StateFlow<Boolean> = _isProcessing
+
+    private val _loadError = MutableStateFlow(false)
+    val loadError: StateFlow<Boolean> = _loadError
 
     private val _imageWidth = MutableStateFlow(1f)
     val imageWidth: StateFlow<Float> = _imageWidth
@@ -62,11 +84,15 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     private val _isDebugMode = MutableStateFlow(false)
     val isDebugMode: StateFlow<Boolean> = _isDebugMode
 
-    private val _isTextDetectionEnabled = MutableStateFlow(true)
+    private val _isTextDetectionEnabled = MutableStateFlow(false)
     val isTextDetectionEnabled: StateFlow<Boolean> = _isTextDetectionEnabled
 
     private var currentMangaUrl: String = ""
     private var currentSoftwareBitmap: Bitmap? = null
+    private var loadPageJob: Job? = null
+    private var lastImageUrl: String? = null
+    private var lastFallbackUrl: String? = null
+    private var lastStartAtLastPanel: Boolean = false
 
     fun initialize(mangaUrl: String) {
         if (currentMangaUrl != mangaUrl) {
@@ -76,47 +102,132 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             _minAreaPercentage.value = prefs.getFloat("minArea_$safeUrl", 0.025f)
             _paddingPercentage.value = prefs.getFloat("padding_$safeUrl", 0.10f)
             _isDebugMode.value = prefs.getBoolean("debugMode_$safeUrl", false)
-            _isTextDetectionEnabled.value = prefs.getBoolean("enableTextAI_$safeUrl", true)
+            _isTextDetectionEnabled.value = prefs.getBoolean("enableTextAI_$safeUrl", false)
         }
     }
 
-    fun loadPageAndDetect(context: Context, imageUrl: String, startAtLastPanel: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _isProcessing.value = true
-            _currentPanelIndex.value = -1
-            _debugBitmap.value = null
-            _currentBitmap.value = null
-            
-            try {
-                val headers = NetworkHeaders.Builder()
-                    .set("User-Agent", "Mozilla/5.0")
-                    .build()
+    fun retryCurrentPage(context: Context) {
+        val url = lastImageUrl ?: return
+        loadPageAndDetect(
+            context = context,
+            imageUrl = url,
+            startAtLastPanel = lastStartAtLastPanel,
+            fallbackImageUrl = lastFallbackUrl
+        )
+    }
 
-                val request = ImageRequest.Builder(context)
-                    .data(imageUrl)
-                    .httpHeaders(headers)
-                    .build()
-                
-                val result = SingletonImageLoader.get(context).execute(request)
-                if (result is SuccessResult) {
-                    val hardwareBitmap = result.image.asDrawable(context.resources).toBitmap()
-                    val softwareBitmap = hardwareBitmap.copy(Bitmap.Config.ARGB_8888, true)
-                    currentSoftwareBitmap = softwareBitmap
-                    _currentBitmap.value = softwareBitmap
-                    _imageWidth.value = softwareBitmap.width.toFloat()
-                    _imageHeight.value = softwareBitmap.height.toFloat()
-                    
-                    processBitmapWithCurrentSettings(softwareBitmap, startAtLastPanel)
+    fun loadPageAndDetect(
+        context: Context,
+        imageUrl: String,
+        startAtLastPanel: Boolean = false,
+        fallbackImageUrl: String? = null
+    ) {
+        lastImageUrl = imageUrl
+        lastFallbackUrl = fallbackImageUrl
+        lastStartAtLastPanel = startAtLastPanel
+
+        loadPageJob?.cancel()
+        _isProcessing.value = true
+        _loadError.value = false
+        _currentPanelIndex.value = -1
+        _debugBitmap.value = null
+        _currentBitmap.value = null
+
+        var launchedJob: Job? = null
+        launchedJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                suspend fun fetchBitmap(url: String, bypassCache: Boolean): Bitmap? {
+                    val isMangaDexUrl = url.contains("mangadex.org") || url.contains("mangadex.network")
+                    val headersBuilder = NetworkHeaders.Builder()
+                        .set(
+                            "User-Agent",
+                            if (isMangaDexUrl) "Yohaku/1.2 (Android)"
+                            else "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+                        )
+                    if (isMangaDexUrl) {
+                        headersBuilder.set("Referer", "https://mangadex.org/")
+                    }
+                    val builder = ImageRequest.Builder(context)
+                        .data(url)
+                        .httpHeaders(headersBuilder.build())
+                        .allowHardware(false)
+                        .size(Size(2048, 4096))
+                    if (bypassCache) {
+                        builder
+                            .memoryCachePolicy(CachePolicy.DISABLED)
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                    }
+                    val result = SingletonImageLoader.get(context).execute(builder.build())
+                    return if (result is SuccessResult) {
+                        result.image.asDrawable(context.resources).toBitmap()
+                    } else {
+                        null
+                    }
+                }
+
+                var rawBitmap = fetchBitmap(imageUrl, bypassCache = false)
+                if (rawBitmap == null) {
+                    delay(300)
+                    val parsed = imageUrl.toHttpUrlOrNull()
+                    val retryUrl = if (
+                        parsed != null &&
+                        parsed.host != "uploads.mangadex.org" &&
+                        (parsed.encodedPath.startsWith("/data/") || parsed.encodedPath.startsWith("/data-saver/"))
+                    ) {
+                        parsed.newBuilder()
+                            .scheme("https")
+                            .host("uploads.mangadex.org")
+                            .port(443)
+                            .build()
+                            .toString()
+                    } else {
+                        imageUrl
+                    }
+                    rawBitmap = fetchBitmap(retryUrl, bypassCache = true)
+                }
+
+                if (rawBitmap == null && !fallbackImageUrl.isNullOrBlank()) {
+                    rawBitmap = fetchBitmap(fallbackImageUrl, bypassCache = false)
+                }
+
+                ensureActive()
+
+                if (rawBitmap != null) {
+                    val argbBitmap = rawBitmap.copy(Bitmap.Config.ARGB_8888, true)
+                    val maxDim = 4096
+                    val safeBitmap = if (argbBitmap.width > maxDim || argbBitmap.height > maxDim) {
+                        val scale = minOf(maxDim.toFloat() / argbBitmap.width, maxDim.toFloat() / argbBitmap.height)
+                        val scaledW = (argbBitmap.width * scale).toInt().coerceAtLeast(1)
+                        val scaledH = (argbBitmap.height * scale).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(argbBitmap, scaledW, scaledH, true)
+                    } else {
+                        argbBitmap
+                    }
+
+                    ensureActive()
+                    currentSoftwareBitmap = safeBitmap
+                    _currentBitmap.value = safeBitmap
+                    _imageWidth.value = safeBitmap.width.toFloat()
+                    _imageHeight.value = safeBitmap.height.toFloat()
+
+                    processBitmapWithCurrentSettings(safeBitmap, startAtLastPanel)
                 } else {
                     _panels.value = emptyList()
+                    _loadError.value = true
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 _panels.value = emptyList()
+                _loadError.value = true
             } finally {
-                _isProcessing.value = false
+                if (launchedJob != null && launchedJob === loadPageJob) {
+                    _isProcessing.value = false
+                }
             }
         }
+        loadPageJob = launchedJob
     }
     
     fun applySettings(confidence: Float, minArea: Float, padding: Float, debugMode: Boolean, enableTextAI: Boolean = _isTextDetectionEnabled.value) {
@@ -146,7 +257,7 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
     }
     
     fun resetSettingsToDefault() {
-        applySettings(0.25f, 0.025f, 0.10f, false, true)
+        applySettings(0.25f, 0.025f, 0.10f, false, false)
     }
 
     private suspend fun processBitmapWithCurrentSettings(bitmap: Bitmap, startAtLastPanel: Boolean) {
@@ -165,8 +276,11 @@ class ReaderViewModel(application: Application) : AndroidViewModel(application) 
             Pair(panelsDeferred.await(), textDeferred.await())
         }
         
-        val allDetected = rawPanels + rawText
-        val sortedAll = com.example.yomu.domain.ai.XYCutAlgorithm.sortPanels(allDetected)
+        val sortedAll = GuidedReadingPlanner.buildReadingRegions(
+            panels = rawPanels,
+            textHints = rawText,
+            pageAspectRatio = bitmap.height.toFloat() / bitmap.width.toFloat().coerceAtLeast(1f)
+        )
         
         // Filter panels by minimum area and apply padding to all coordinates
         val filteredPanels = sortedAll.filter { panel ->

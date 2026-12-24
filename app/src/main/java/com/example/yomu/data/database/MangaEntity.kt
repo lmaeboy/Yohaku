@@ -16,5 +16,8 @@ data class MangaEntity(
     val tags: String = "",
     val releaseDate: String = "",
     val hasAnime: Boolean = false,
-    val isAdult: Boolean = false
+    val isAdult: Boolean = false,
+    
+    val englishTitle: String = "",
+    val romajiTitle: String = ""
 )

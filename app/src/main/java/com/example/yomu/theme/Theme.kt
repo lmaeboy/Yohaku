@@ -18,19 +18,27 @@ enum class AppTheme {
 }
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = BluePrimaryDark,
+    secondary = BlueSecondaryDark,
+    tertiary = BlueTertiary,
+    primaryContainer = BlueContainerDark,
+    onPrimaryContainer = OnBlueContainerDark,
+    background = BackgroundDark,
+    surface = SurfaceDark
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
+    primary = BluePrimary,
+    secondary = BlueSecondary,
+    tertiary = BlueTertiary,
+    primaryContainer = BlueContainer,
+    onPrimaryContainer = OnBlueContainer,
+    background = BackgroundLight,
+    surface = SurfaceLight
 )
 
 @Composable
-fun YomuTheme(
+fun YohakuTheme(
     appTheme: AppTheme = AppTheme.LIGHT,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
@@ -56,6 +64,13 @@ fun YomuTheme(
         content = content
     )
 }
+
+@Composable
+fun YomuTheme(
+    appTheme: AppTheme = AppTheme.LIGHT,
+    dynamicColor: Boolean = false,
+    content: @Composable () -> Unit
+) = YohakuTheme(appTheme = appTheme, dynamicColor = dynamicColor, content = content)
 
 @Composable
 fun isAppInDarkTheme(appTheme: AppTheme): Boolean {

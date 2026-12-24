@@ -10,7 +10,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.example.yomu.data.DefaultDataRepository
-import com.example.yomu.theme.YomuTheme
+import com.example.yomu.theme.YohakuTheme
 
 @Composable
 fun MainScreen(
@@ -45,11 +45,11 @@ fun Greeting(name: String, modifier: Modifier = Modifier) {
 @Preview(showBackground = true)
 @Composable
 fun MainScreenPreview() {
-  YomuTheme { MainScreen(listOf("Android")) }
+  YohakuTheme { MainScreen(listOf("Android")) }
 }
 
 @Preview(showBackground = true, widthDp = 340)
 @Composable
 fun MainScreenPortraitPreview() {
-  YomuTheme { MainScreen(listOf("Android")) }
+  YohakuTheme { MainScreen(listOf("Android")) }
 }

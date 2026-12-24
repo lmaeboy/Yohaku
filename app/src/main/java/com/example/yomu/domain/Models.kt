@@ -11,7 +11,19 @@ data class Manga(
     val tags: String = "",
     val releaseDate: String = "",
     val hasAnime: Boolean = false,
-    val isAdult: Boolean = false
+    val isAdult: Boolean = false,
+    val type: String = "",
+    val rating: Float? = null,
+    val altTitles: List<String> = emptyList(),
+    val relatedSeries: List<RelatedSeries> = emptyList(),
+    val englishTitle: String = "",
+    val romajiTitle: String = ""
+)
+
+data class RelatedSeries(
+    val url: String,
+    val title: String,
+    val relationType: String
 )
 
 data class Chapter(
@@ -29,5 +41,6 @@ data class Chapter(
 data class Page(
     val index: Int,
     val url: String,
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    val fallbackImageUrl: String? = null
 )

@@ -13,6 +13,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
@@ -48,7 +52,9 @@ fun ReaderScreen(
     val panels by viewModel.panels.collectAsState()
     val currentPanelIndex by viewModel.currentPanelIndex.collectAsState()
     val isProcessing by viewModel.isProcessing.collectAsState()
+    val loadError by viewModel.loadError.collectAsState()
     val debugBitmap by viewModel.debugBitmap.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
     
     val confidence by viewModel.confidenceThreshold.collectAsState()
     val minArea by viewModel.minAreaPercentage.collectAsState()
@@ -208,6 +214,27 @@ fun ReaderScreen(
             )
         }
 
+        if (loadError && !isProcessing) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Couldn't load this page",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(onClick = { viewModel.retryCurrentPage(context) }) {
+                    Icon(Icons.Default.Refresh, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Retry")
+                }
+            }
+        }
+
         // Tachiyomi-style Overlay
         if (showOverlay) {
             // Top Bar
@@ -353,69 +380,195 @@ fun ReaderScreen(
             }
         }
 
-        // Settings Overlay
+        // Reader settings use a Material 3 bottom sheet. Values are applied once
+        // when the user confirms, avoiding expensive AI reprocessing on every tick.
         if (showSettingsOverlay) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.8f))
-                    .clickable { showSettingsOverlay = false },
-                contentAlignment = Alignment.Center
+            ReaderSettingsSheet(
+                confidence = confidence,
+                minArea = minArea,
+                padding = padding,
+                isDebugMode = isDebugMode,
+                isTextDetectionEnabled = isTextDetectionEnabled,
+                onDismiss = { showSettingsOverlay = false },
+                onApply = { updatedConfidence, updatedMinArea, updatedPadding, updatedDebug, updatedTextDetection ->
+                    viewModel.applySettings(
+                        updatedConfidence,
+                        updatedMinArea,
+                        updatedPadding,
+                        updatedDebug,
+                        updatedTextDetection
+                    )
+                    showSettingsOverlay = false
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderSettingsSheet(
+    confidence: Float,
+    minArea: Float,
+    padding: Float,
+    isDebugMode: Boolean,
+    isTextDetectionEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (Float, Float, Float, Boolean, Boolean) -> Unit
+) {
+    var draftConfidence by remember(confidence) { mutableFloatStateOf(confidence) }
+    var draftMinArea by remember(minArea) { mutableFloatStateOf(minArea) }
+    var draftPadding by remember(padding) { mutableFloatStateOf(padding) }
+    var draftDebug by remember(isDebugMode) { mutableStateOf(isDebugMode) }
+    var draftTextDetection by remember(isTextDetectionEnabled) { mutableStateOf(isTextDetectionEnabled) }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = "Guided view",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+            )
+            Text(
+                text = "Fine-tune panel detection for this manga.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            ReaderSettingSlider(
+                icon = { Icon(Icons.Default.CropFree, contentDescription = null) },
+                title = "Detection confidence",
+                supportingText = "Higher values ignore uncertain panel boundaries.",
+                value = draftConfidence,
+                valueLabel = "${(draftConfidence * 100).toInt()}%",
+                valueRange = 0.05f..0.95f,
+                onValueChange = { draftConfidence = it }
+            )
+
+            ReaderSettingSlider(
+                icon = { Icon(Icons.Default.CropFree, contentDescription = null) },
+                title = "Minimum panel size",
+                supportingText = "Filters out small shapes that are unlikely to be panels.",
+                value = draftMinArea,
+                valueLabel = "${"%.1f".format(draftMinArea * 100)}%",
+                valueRange = 0.005f..0.1f,
+                onValueChange = { draftMinArea = it }
+            )
+
+            ReaderSettingSlider(
+                icon = { Icon(Icons.Default.CropFree, contentDescription = null) },
+                title = "Frame padding",
+                supportingText = "Controls how much artwork remains visible around a panel.",
+                value = draftPadding,
+                valueLabel = "${(draftPadding * 100).toInt()}%",
+                valueRange = -0.3f..0.5f,
+                onValueChange = { draftPadding = it }
+            )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            ReaderSettingSwitch(
+                icon = { Icon(Icons.Default.TextFields, contentDescription = null) },
+                title = "Use text recognition helper",
+                supportingText = "Helps recover missed panel context without treating every text box as a separate step.",
+                checked = draftTextDetection,
+                onCheckedChange = { draftTextDetection = it }
+            )
+
+            ReaderSettingSwitch(
+                icon = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                title = "Show detection boxes",
+                supportingText = "Developer overlay for checking panel and text detection.",
+                checked = draftDebug,
+                onCheckedChange = { draftDebug = it }
+            )
+
+            Spacer(Modifier.height(16.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Card(
-                    modifier = Modifier.padding(16.dp).clickable { /* consume clicks */ },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                OutlinedButton(
+                    onClick = {
+                        draftConfidence = 0.25f
+                        draftMinArea = 0.025f
+                        draftPadding = 0.10f
+                        draftDebug = false
+                        draftTextDetection = false
+                    },
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("AI Settings (Saved locally for this Manga)", style = MaterialTheme.typography.titleMedium)
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        Text("Confidence Threshold: ${"%.2f".format(confidence)}")
-                        Slider(
-                            value = confidence,
-                            onValueChange = { viewModel.applySettings(it, minArea, padding, isDebugMode, isTextDetectionEnabled) },
-                            valueRange = 0.05f..0.95f
-                        )
-
-                        Text("Min Area Filter: ${"%.3f".format(minArea)}")
-                        Slider(
-                            value = minArea,
-                            onValueChange = { viewModel.applySettings(confidence, it, padding, isDebugMode, isTextDetectionEnabled) },
-                            valueRange = 0.005f..0.1f
-                        )
-
-                        Text("Zoom Padding: ${"%.2f".format(padding)}")
-                        Slider(
-                            value = padding,
-                            onValueChange = { viewModel.applySettings(confidence, minArea, it, isDebugMode, isTextDetectionEnabled) },
-                            valueRange = -0.3f..0.5f
-                        )
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = isTextDetectionEnabled,
-                                onCheckedChange = { viewModel.applySettings(confidence, minArea, padding, isDebugMode, it) }
-                            )
-                            Text("Enable Text AI Detection")
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                checked = isDebugMode,
-                                onCheckedChange = { viewModel.applySettings(confidence, minArea, padding, it, isTextDetectionEnabled) }
-                            )
-                            Text("Debug Mode (Show Boxes)")
-                        }
-                        
-                        Button(
-                            onClick = { viewModel.resetSettingsToDefault() },
-                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                        ) {
-                            Text("Reset to Defaults")
-                        }
-                    }
+                    Icon(Icons.Default.Refresh, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Reset")
+                }
+                Button(
+                    onClick = {
+                        onApply(draftConfidence, draftMinArea, draftPadding, draftDebug, draftTextDetection)
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Apply")
                 }
             }
+            Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun ReaderSettingSlider(
+    icon: @Composable () -> Unit,
+    title: String,
+    supportingText: String,
+    value: Float,
+    valueLabel: String,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) { icon() }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                Text(
+                    supportingText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(valueLabel, style = MaterialTheme.typography.labelLarge)
+        }
+        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange)
+    }
+}
+
+@Composable
+private fun ReaderSettingSwitch(
+    icon: @Composable () -> Unit,
+    title: String,
+    supportingText: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) { icon() }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+            Text(
+                supportingText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

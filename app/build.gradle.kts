@@ -12,8 +12,8 @@ android {
         applicationId = "com.example.yomu"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 5
+        versionName = "1.2.0"
     }
 
     buildTypes {
@@ -92,7 +92,7 @@ dependencies {
   implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
 
   // Google ML Kit Text Recognition for Native Text Detection
-  implementation("com.google.mlkit:text-recognition:16.0.1")
+  implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
 
   // Networking & Scraping
   implementation(libs.jsoup)
@@ -105,6 +105,9 @@ dependencies {
   implementation(libs.room.runtime)
   implementation(libs.room.ktx)
   ksp(libs.room.compiler)
+
+  // Battery-conscious periodic library updates
+  implementation(libs.androidx.work.runtime.ktx)
 
   // Serialization
   implementation(libs.kotlinx.serialization.json)

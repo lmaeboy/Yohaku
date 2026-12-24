@@ -13,5 +13,6 @@ data class ChapterEntity(
     val isRead: Boolean = false,
     val totalPages: Int = 0,
     val lastReadPage: Int = 0,
-    val lastReadPanel: Int = 0
+    val lastReadPanel: Int = 0,
+    val lastReadAt: Long = 0L
 )

@@ -14,3 +14,10 @@ local.properties
 *.txt
 *.py
 *.zip
+/*.json
+/weeb_test.kts
+
+# Local build caches & APKs
+/.gradle-user-home/
+/.kotlin/
+*.apk

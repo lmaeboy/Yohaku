@@ -5,6 +5,8 @@ import com.example.yomu.domain.model.PanelCoordinate
 
 object XYCutAlgorithm {
 
+    fun sortReadingRegions(regions: List<PanelCoordinate>): List<PanelCoordinate> = sortPanels(regions)
+
     fun sortPanels(panels: List<PanelCoordinate>): List<PanelCoordinate> {
         if (panels.isEmpty()) return emptyList()
         val (textPanels, mainPanels) = panels.partition { it.isText }
@@ -48,14 +50,14 @@ object XYCutAlgorithm {
                 panel.rect.contains(textCenterX, textCenterY) || RectF.intersects(panel.rect, text.rect)
             }
 
+            result.add(panel)
+
             if (insideText.isNotEmpty()) {
                 val sortedInsideText = sortTextReadingOrder(insideText)
-                // Put text boxes FIRST before the panel frame
+                // Put text boxes AFTER the panel frame
                 result.addAll(sortedInsideText)
                 unassignedText.removeAll(insideText)
             }
-
-            result.add(panel)
         }
 
         // Add remaining standalone text boxes in top-to-bottom RTL order
