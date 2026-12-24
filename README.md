@@ -19,8 +19,8 @@ Tapping advances through each panel for a smooth and cinematic manga reading exp
 
 
 ## ⚖️ Legal & Content Disclaimer
-Yomu is an open-source client application built for educational and personal reading purposes. 
-- **No Content Hosting**: Yomu does **not** host, store, or distribute any manga files or copyrighted content.
+Yohaku is an open-source client application built for educational and personal reading purposes. 
+- **No Content Hosting**: Yohaku does **not** host, store, or distribute any manga files or copyrighted content.
 - **Public Content Scraping**: The app dynamically loads publicly accessible manga content directly from `weebcentral.com`.
 - **Intellectual Property**: All manga titles, artwork, character designs, and trademarks belong entirely to their respective content creators, authors, and publishers.
 
